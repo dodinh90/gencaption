@@ -1,0 +1,191 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>GenCaption – Tạo ảnh chữ hàng loạt</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;600;700&family=Bangers&family=Baloo+2:wght@500;700&family=Lexend:wght@400;600&family=Montserrat:wght@600;800&family=Nunito:wght@600;800&family=Oswald:wght@500;700&family=Pacifico&family=Playfair+Display:wght@600;700&family=Roboto:wght@400;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <header class="app-header">
+    <div class="brand">
+      <span class="brand-icon" aria-hidden="true">GC</span>
+      <div id="brand-text">
+        <h1>GenCaption</h1>
+        <p>Tạo PNG trong suốt 1080×1920 từ Google Sheets</p>
+      </div>
+    </div>
+    <nav class="tab-nav" role="tablist">
+      <button type="button" class="tab active" data-tab="connect" role="tab">Kết nối</button>
+      <button type="button" class="tab" data-tab="editor" role="tab">Thiết kế mẫu</button>
+      <button type="button" class="tab" data-tab="preview" role="tab">Xem trước &amp; Xuất</button>
+    </nav>
+  </header>
+
+  <main class="app-main">
+    <section id="panel-connect" class="panel active" role="tabpanel">
+      <div class="card">
+        <h2>Kết nối Google Sheets</h2>
+        <label class="field">
+          <span>Google Apps Script Web App URL</span>
+          <input type="url" id="api-url" placeholder="https://script.google.com/macros/s/.../exec" autocomplete="off" />
+        </label>
+        <div class="btn-row">
+          <button type="button" class="btn primary" id="btn-ping">Kiểm tra kết nối</button>
+          <button type="button" class="btn" id="btn-reload">Tải lại dữ liệu</button>
+          <button type="button" class="btn ghost" id="btn-demo">Dùng dữ liệu demo</button>
+        </div>
+        <p id="connect-status" class="status" aria-live="polite"></p>
+      </div>
+
+      <div class="card">
+        <div class="card-head">
+          <h2>Hướng dẫn &amp; Mã Apps Script</h2>
+          <button type="button" class="btn small" id="btn-copy-script">Sao chép mã</button>
+        </div>
+        <ol class="steps">
+          <li>Mở Google Sheets, tạo sheet <strong>Data</strong> (hàng 1: tên cột, ví dụ <code>tieu_de</code>, <code>noi_dung</code>).</li>
+          <li>Vào <strong>Extensions → Apps Script</strong>, dán mã bên dưới, lưu.</li>
+          <li><strong>Deploy → New deployment → Web app</strong>: Execute as <em>Me</em>, Who has access <em>Anyone</em>.</li>
+          <li>Dán URL Web App vào ô phía trên và bấm <strong>Kiểm tra kết nối</strong>.</li>
+        </ol>
+        <pre class="script-box" id="script-source" tabindex="0"></pre>
+      </div>
+    </section>
+
+    <section id="panel-editor" class="panel" role="tabpanel" hidden>
+      <div class="editor-layout">
+        <aside class="editor-side">
+          <div class="card compact">
+            <label class="field">
+              <span>Tên mẫu</span>
+              <input type="text" id="template-name" placeholder="Ví dụ: TikTok tiêu đề" />
+            </label>
+            <label class="field">
+              <span>Chọn mẫu đã lưu</span>
+              <select id="template-select">
+                <option value="">— Mẫu mới —</option>
+              </select>
+            </label>
+            <div class="btn-row">
+              <button type="button" class="btn primary" id="btn-save-template">Lưu mẫu lên Sheets</button>
+              <button type="button" class="btn danger outline" id="btn-delete-template" title="Xóa mẫu đang chọn">Xóa</button>
+            </div>
+          </div>
+
+          <div class="card compact layers-card">
+            <div class="card-head">
+              <h3>Lớp chữ</h3>
+              <button type="button" class="btn small primary" id="btn-add-layer">+ Thêm lớp</button>
+            </div>
+            <ul id="layer-list" class="layer-list"></ul>
+          </div>
+
+          <div class="card compact" id="layer-props">
+            <h3>Thuộc tính lớp</h3>
+            <p class="hint" id="no-layer-hint">Chọn một lớp để chỉnh sửa.</p>
+            <div id="layer-form" class="layer-form" hidden>
+              <label class="field">
+                <span>Nội dung / biến</span>
+                <div class="input-with-vars">
+                  <input type="text" id="layer-text" />
+                  <div class="var-chips" id="var-chips"></div>
+                </div>
+              </label>
+              <p class="hint layout-hint">Các lớp xếp từ trên xuống theo thứ tự danh sách — kéo tay cầm ⋮⋮ hoặc dùng ↑↓.</p>
+              <div class="grid-2">
+                <label class="field"><span>X (mé trái khung)</span><input type="number" id="layer-x" min="0" max="1080" /></label>
+                <label class="field"><span>Margin top (px)</span><input type="number" id="layer-margin-top" min="0" max="800" /></label>
+              </div>
+              <label class="field"><span>Độ rộng khung (px)</span><input type="number" id="layer-width" min="50" max="1080" /></label>
+              <label class="field">
+                <span>Font</span>
+                <select id="layer-font"></select>
+              </label>
+              <label class="field"><span>Cỡ chữ</span><input type="number" id="layer-fontsize" min="8" max="200" /></label>
+              <label class="field"><span>Màu chữ</span><input type="color" id="layer-color" /></label>
+              <label class="field">
+                <span>Căn lề</span>
+                <select id="layer-align">
+                  <option value="left">Trái</option>
+                  <option value="center">Giữa</option>
+                  <option value="right">Phải</option>
+                </select>
+              </label>
+              <label class="field"><span>Giãn dòng</span><input type="number" id="layer-lineheight" min="0.8" max="3" step="0.1" /></label>
+              <fieldset class="fieldset">
+                <legend>Viền chữ</legend>
+                <div class="grid-2">
+                  <label class="field"><span>Độ dày</span><input type="number" id="layer-stroke-w" min="0" max="20" /></label>
+                  <label class="field"><span>Màu</span><input type="color" id="layer-stroke-color" /></label>
+                </div>
+              </fieldset>
+              <fieldset class="fieldset">
+                <legend>Đổ bóng</legend>
+                <div class="grid-2">
+                  <label class="field"><span>X</span><input type="number" id="layer-shadow-x" /></label>
+                  <label class="field"><span>Y</span><input type="number" id="layer-shadow-y" /></label>
+                  <label class="field"><span>Blur</span><input type="number" id="layer-shadow-blur" min="0" /></label>
+                  <label class="field"><span>Màu</span><input type="color" id="layer-shadow-color" /></label>
+                </div>
+              </fieldset>
+              <fieldset class="fieldset">
+                <legend>Nền sau chữ</legend>
+                <label class="field"><span>Màu nền</span><input type="text" id="layer-bg-color" placeholder="#00000080 hoặc rgba(0,0,0,0.5)" /></label>
+                <div class="grid-2">
+                  <label class="field"><span>Padding</span><input type="number" id="layer-bg-padding" min="0" /></label>
+                  <label class="field"><span>Bo góc</span><input type="number" id="layer-bg-radius" min="0" /></label>
+                </div>
+              </fieldset>
+              <div class="btn-row">
+                <button type="button" class="btn small" id="btn-layer-up" title="Lên trên">↑</button>
+                <button type="button" class="btn small" id="btn-layer-down" title="Xuống dưới">↓</button>
+                <button type="button" class="btn small" id="btn-dup-layer">Nhân đôi</button>
+                <button type="button" class="btn small danger" id="btn-del-layer">Xóa lớp</button>
+              </div>
+            </div>
+          </div>
+        </aside>
+
+        <div class="editor-canvas-wrap">
+          <div class="canvas-toolbar">
+            <label class="check">
+              <input type="checkbox" id="editor-safe-zone" />
+              Hiện Safe-zone TikTok/Reels
+            </label>
+            <span class="dim-label">Xem trước thu nhỏ · 1080×1920</span>
+          </div>
+          <div class="canvas-stage" id="editor-stage">
+            <canvas id="editor-canvas" width="1080" height="1920"></canvas>
+            <div class="safe-zone-overlay" id="editor-safe" hidden></div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section id="panel-preview" class="panel" role="tabpanel" hidden>
+      <div class="preview-toolbar card compact">
+        <p id="preview-summary" class="preview-summary">Chưa có dữ liệu.</p>
+        <div class="btn-row">
+          <label class="check">
+            <input type="checkbox" id="preview-safe-zone" checked />
+            Hiện Safe-zone trên thumbnail
+          </label>
+          <button type="button" class="btn primary" id="btn-export-zip">Xuất tất cả ảnh PNG (.zip)</button>
+        </div>
+        <div class="progress-wrap" id="export-progress" hidden>
+          <div class="progress-bar"><div class="progress-fill" id="export-progress-fill"></div></div>
+          <span id="export-progress-text"></span>
+        </div>
+      </div>
+      <div id="preview-grid" class="preview-grid"></div>
+    </section>
+  </main>
+
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js" crossorigin="anonymous" referrerpolicy="no-referrer"></script>
+  <script src="app.js"></script>
+</body>
+</html>

@@ -418,6 +418,53 @@ function deleteLayerById(id) {
   redrawEditor();
 }
 
+function suggestCloneName(name) {
+  const base = String(name || 'Mẫu')
+    .trim()
+    .replace(/\s*\(bản sao(?:\s*\d+)?\)\s*$/iu, '');
+  return `${base} (bản sao)`;
+}
+
+function cloneCurrentTemplate() {
+  syncTemplateFromForm();
+  const src = state.currentTemplate;
+  const layers = JSON.parse(JSON.stringify(src.layers)).map((l) => ({
+    ...l,
+    id: crypto.randomUUID(),
+    stroke: { ...defaultLayer().stroke, ...(l.stroke || {}) },
+    shadow: { ...defaultLayer().shadow, ...(l.shadow || {}) },
+    bg: { ...defaultLayer().bg, ...(l.bg || {}) },
+  }));
+  if (!layers.length) {
+    layers.push(defaultLayer('{{tieu_de}}', { isFirst: true }));
+  }
+  state.currentTemplate = {
+    id: '',
+    name: suggestCloneName(src.name),
+    layers,
+  };
+  localStorage.removeItem(STORAGE_TEMPLATE_ID);
+  $('template-select').value = '';
+  $('template-name').value = state.currentTemplate.name;
+  state.selectedLayerId = layers[0]?.id || null;
+  fillLayerForm(selectedLayer());
+  renderTemplateSelect();
+  renderLayerList();
+  redrawEditor();
+}
+
+function setSaveTemplateLoading(loading) {
+  const btn = $('btn-save-template');
+  const spinner = $('save-template-spinner');
+  const label = $('save-template-label');
+  btn.disabled = loading;
+  btn.classList.toggle('is-loading', loading);
+  spinner.hidden = !loading;
+  label.textContent = loading ? 'Đang lưu…' : 'Lưu mẫu lên Sheets';
+  $('btn-clone-template').disabled = loading;
+  $('btn-delete-template').disabled = loading;
+}
+
 function loadTemplateIntoEditor(id) {
   if (!id) {
     state.currentTemplate = defaultTemplate();
@@ -880,12 +927,17 @@ function bindUi() {
     loadTemplateIntoEditor($('template-select').value || '');
   });
 
+  $('btn-clone-template').addEventListener('click', () => {
+    cloneCurrentTemplate();
+  });
+
   $('btn-save-template').addEventListener('click', async () => {
     syncTemplateFromForm();
     if (state.demoMode || !state.apiUrl) {
       alert('Cần URL Web App thật để lưu lên Google Sheets (không ở chế độ demo).');
       return;
     }
+    setSaveTemplateLoading(true);
     try {
       const payload = {
         action: 'saveTemplate',
@@ -901,9 +953,17 @@ function bindUi() {
       renderTemplateSelect();
       $('template-select').value = res.id;
       loadTemplateIntoEditor(res.id);
-      alert('Đã lưu mẫu lên Sheets.');
+      const ts = $('template-save-status');
+      ts.textContent = 'Đã lưu mẫu lên Google Sheets.';
+      ts.classList.add('ok');
+      setTimeout(() => {
+        ts.textContent = '';
+        ts.classList.remove('ok');
+      }, 3000);
     } catch (e) {
       alert(e.message);
+    } finally {
+      setSaveTemplateLoading(false);
     }
   });
 

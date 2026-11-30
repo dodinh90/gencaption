@@ -71,9 +71,14 @@
               </select>
             </label>
             <div class="btn-row">
-              <button type="button" class="btn primary" id="btn-save-template">Lưu mẫu lên Sheets</button>
+              <button type="button" class="btn primary" id="btn-save-template">
+                <span class="btn-spinner" id="save-template-spinner" aria-hidden="true" hidden></span>
+                <span class="btn-label" id="save-template-label">Lưu mẫu lên Sheets</span>
+              </button>
+              <button type="button" class="btn" id="btn-clone-template" title="Tạo bản sao để chỉnh và lưu thành mẫu mới">Nhân bản mẫu</button>
               <button type="button" class="btn danger outline" id="btn-delete-template" title="Xóa mẫu đang chọn">Xóa</button>
             </div>
+            <p id="template-save-status" class="hint template-save-status" aria-live="polite"></p>
           </div>
 
           <div class="card compact layers-card">

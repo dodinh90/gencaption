@@ -238,6 +238,33 @@ input[type='color'] {
   font-size: 0.8rem;
 }
 
+.btn.is-loading {
+  pointer-events: none;
+  opacity: 0.88;
+}
+
+.btn.primary.is-loading {
+  background: var(--accent);
+}
+
+.btn-spinner {
+  display: inline-block;
+  width: 1em;
+  height: 1em;
+  margin-right: 0.45em;
+  vertical-align: -0.15em;
+  border: 2px solid rgba(255, 255, 255, 0.35);
+  border-top-color: #fff;
+  border-radius: 50%;
+  animation: btn-spin 0.65s linear infinite;
+}
+
+@keyframes btn-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
 .status {
   margin: 0.75rem 0 0;
   font-size: 0.9rem;
@@ -399,6 +426,10 @@ input[type='color'] {
   color: var(--muted);
   font-size: 0.85rem;
   margin: 0;
+}
+
+.template-save-status.ok {
+  color: var(--ok);
 }
 
 .grid-2 {

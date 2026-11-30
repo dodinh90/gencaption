@@ -1,6 +1,7 @@
 const W = 1080;
 const H = 1920;
 const STORAGE_URL = 'gencaption_api_url';
+const STORAGE_TEMPLATE_ID = 'gencaption_template_id';
 
 const GOOGLE_FONTS = [
   'Roboto',
@@ -400,6 +401,103 @@ function fillLayerForm(layer) {
   $('layer-bg-radius').value = layer.bg.radius;
 }
 
+function deleteLayerById(id) {
+  if (!id) return;
+  const layers = state.currentTemplate.layers;
+  if (layers.length <= 1) {
+    if (!confirm('Xóa lớp cuối cùng trong mẫu?')) return;
+  } else if (!confirm('Xóa lớp này?')) {
+    return;
+  }
+  state.currentTemplate.layers = layers.filter((l) => l.id !== id);
+  if (state.selectedLayerId === id) {
+    state.selectedLayerId = state.currentTemplate.layers[0]?.id || null;
+    fillLayerForm(selectedLayer());
+  }
+  renderLayerList();
+  redrawEditor();
+}
+
+function loadTemplateIntoEditor(id) {
+  if (!id) {
+    state.currentTemplate = defaultTemplate();
+    state.selectedLayerId = state.currentTemplate.layers[0]?.id || null;
+    localStorage.removeItem(STORAGE_TEMPLATE_ID);
+  } else {
+    const t = state.templates.find((x) => x.id === id);
+    if (!t) return false;
+    let parsed;
+    try {
+      parsed = JSON.parse(t.json);
+    } catch {
+      parsed = {};
+    }
+    state.currentTemplate = normalizeTemplateFromJson({ ...parsed, id: t.id, name: t.name });
+    state.selectedLayerId = state.currentTemplate.layers[0]?.id || null;
+    localStorage.setItem(STORAGE_TEMPLATE_ID, id);
+  }
+  $('template-name').value = state.currentTemplate.name;
+  fillLayerForm(selectedLayer());
+  renderLayerList();
+  redrawEditor();
+  return true;
+}
+
+function buildLayersFromDataColumns() {
+  const cols = state.dataColumns.filter((c) => c !== '_row');
+  if (!cols.length) return false;
+  state.currentTemplate.id = '';
+  if (!state.currentTemplate.name || state.currentTemplate.name === 'Mẫu mới') {
+    state.currentTemplate.name = 'Mẫu từ cột Data';
+  }
+  state.currentTemplate.layers = cols.map((col, i) => defaultLayer(`{{${col}}}`, { isFirst: i === 0 }));
+  state.selectedLayerId = state.currentTemplate.layers[0]?.id || null;
+  $('template-name').value = state.currentTemplate.name;
+  fillLayerForm(selectedLayer());
+  renderLayerList();
+  redrawEditor();
+  return true;
+}
+
+function pickDefaultTemplateRecord() {
+  if (!state.templates.length) return null;
+  const savedId = localStorage.getItem(STORAGE_TEMPLATE_ID);
+  if (savedId) {
+    const saved = state.templates.find((t) => t.id === savedId);
+    if (saved) return saved;
+  }
+  return [...state.templates].sort((a, b) =>
+    String(b.updatedAt || '').localeCompare(String(a.updatedAt || ''))
+  )[0];
+}
+
+async function syncFromGoogleSheets(statusEl) {
+  if (!state.apiUrl) throw new Error('Chưa nhập URL Web App');
+  state.apiUrl = $('api-url').value.trim();
+  localStorage.setItem(STORAGE_URL, state.apiUrl);
+  await refreshAllFromApi();
+  state.demoMode = false;
+  renderTemplateSelect();
+  renderVarChips();
+  const picked = pickDefaultTemplateRecord();
+  if (picked) {
+    $('template-select').value = picked.id;
+    loadTemplateIntoEditor(picked.id);
+  } else if (!buildLayersFromDataColumns()) {
+    loadTemplateIntoEditor('');
+    $('template-select').value = '';
+  }
+  const layerCount = state.currentTemplate.layers.length;
+  if (statusEl) {
+    setStatus(
+      statusEl,
+      `Đã tải ${state.templates.length} mẫu (${layerCount} lớp), ${state.dataRows.length} dòng Data.`,
+      'ok'
+    );
+  }
+  buildPreviewGrid();
+}
+
 function reorderLayersById(dragId, targetId) {
   if (!dragId || !targetId || dragId === targetId) return;
   const layers = state.currentTemplate.layers;
@@ -443,7 +541,7 @@ function renderLayerList() {
 
     const btn = document.createElement('button');
     btn.type = 'button';
-    btn.className = layer.id === state.selectedLayerId ? 'active' : '';
+    btn.className = 'layer-row-btn' + (layer.id === state.selectedLayerId ? ' active' : '');
     btn.innerHTML = `Lớp ${idx + 1}<span>${escapeHtml(layer.text)}</span>`;
     btn.addEventListener('click', () => {
       state.selectedLayerId = layer.id;
@@ -480,8 +578,21 @@ function renderLayerList() {
       clearLayerDragUi();
     });
 
+    const delBtn = document.createElement('button');
+    delBtn.type = 'button';
+    delBtn.className = 'layer-delete-btn';
+    delBtn.title = 'Xóa lớp';
+    delBtn.setAttribute('aria-label', `Xóa lớp ${idx + 1}`);
+    delBtn.innerHTML =
+      '<svg width="14" height="14" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M19 6.41 17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"/></svg>';
+    delBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      deleteLayerById(layer.id);
+    });
+
     li.appendChild(handle);
     li.appendChild(btn);
+    li.appendChild(delBtn);
     ul.appendChild(li);
   });
 }
@@ -713,27 +824,24 @@ function bindUi() {
     const st = $('connect-status');
     try {
       const data = await apiGet('ping');
-      setStatus(st, data.message || 'Kết nối thành công.', 'ok');
+      setStatus(st, data.message || 'Kết nối thành công. Đang tải dữ liệu…', 'ok');
+      await syncFromGoogleSheets(st);
     } catch (e) {
       setStatus(st, e.message, 'err');
     }
   });
 
   $('btn-reload').addEventListener('click', async () => {
-    state.apiUrl = $('api-url').value.trim();
-    localStorage.setItem(STORAGE_URL, state.apiUrl);
     const st = $('connect-status');
     try {
       if (!state.apiUrl && !state.demoMode) throw new Error('Nhập URL hoặc dùng demo.');
-      if (state.apiUrl) await refreshAllFromApi();
-      renderTemplateSelect();
-      renderVarChips();
-      setStatus(
-        st,
-        `Đã tải ${state.templates.length} mẫu, ${state.dataRows.length} dòng Data.`,
-        'ok'
-      );
-      buildPreviewGrid();
+      if (state.apiUrl) await syncFromGoogleSheets(st);
+      else {
+        renderTemplateSelect();
+        renderVarChips();
+        buildPreviewGrid();
+        setStatus(st, 'Đang dùng dữ liệu demo.', 'ok');
+      }
     } catch (e) {
       setStatus(st, e.message, 'err');
     }
@@ -769,27 +877,7 @@ function bindUi() {
   });
 
   $('template-select').addEventListener('change', () => {
-    const id = $('template-select').value;
-    if (!id) {
-      state.currentTemplate = defaultTemplate();
-      state.selectedLayerId = state.currentTemplate.layers[0]?.id || null;
-    } else {
-      const t = state.templates.find((x) => x.id === id);
-      if (t) {
-        let parsed;
-        try {
-          parsed = JSON.parse(t.json);
-        } catch {
-          parsed = {};
-        }
-        state.currentTemplate = normalizeTemplateFromJson({ ...parsed, id: t.id, name: t.name });
-        state.selectedLayerId = state.currentTemplate.layers[0]?.id || null;
-      }
-    }
-    $('template-name').value = state.currentTemplate.name;
-    fillLayerForm(selectedLayer());
-    renderLayerList();
-    redrawEditor();
+    loadTemplateIntoEditor($('template-select').value || '');
   });
 
   $('btn-save-template').addEventListener('click', async () => {
@@ -811,6 +899,8 @@ function bindUi() {
       state.currentTemplate.id = res.id;
       await refreshAllFromApi();
       renderTemplateSelect();
+      $('template-select').value = res.id;
+      loadTemplateIntoEditor(res.id);
       alert('Đã lưu mẫu lên Sheets.');
     } catch (e) {
       alert(e.message);
@@ -885,13 +975,7 @@ function bindUi() {
   });
 
   $('btn-del-layer').addEventListener('click', () => {
-    const id = state.selectedLayerId;
-    if (!id) return;
-    state.currentTemplate.layers = state.currentTemplate.layers.filter((l) => l.id !== id);
-    state.selectedLayerId = state.currentTemplate.layers[0]?.id || null;
-    fillLayerForm(selectedLayer());
-    renderLayerList();
-    redrawEditor();
+    if (state.selectedLayerId) deleteLayerById(state.selectedLayerId);
   });
 
   const formIds = [
@@ -963,6 +1047,12 @@ async function init() {
       'Chưa có URL — đang dùng dữ liệu demo. Nhập URL Apps Script để kết nối Sheets.',
       ''
     );
+  } else {
+    try {
+      await syncFromGoogleSheets($('connect-status'));
+    } catch (e) {
+      setStatus($('connect-status'), e.message, 'err');
+    }
   }
 }
 

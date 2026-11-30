@@ -350,7 +350,7 @@ input[type='color'] {
   cursor: grabbing;
 }
 
-.layer-list-item button {
+.layer-list-item .layer-row-btn {
   flex: 1;
   min-width: 0;
   text-align: left;
@@ -364,12 +364,31 @@ input[type='color'] {
   font-size: 0.82rem;
 }
 
-.layer-list-item button.active {
+.layer-list-item .layer-row-btn.active {
   border-color: var(--accent);
   box-shadow: 0 0 0 1px var(--accent);
 }
 
-.layer-list-item button span {
+.layer-delete-btn {
+  flex: 0 0 32px;
+  display: grid;
+  place-items: center;
+  border: 1px solid var(--border);
+  background: var(--surface2);
+  color: var(--muted);
+  border-radius: 8px;
+  padding: 0;
+  cursor: pointer;
+  transition: color 0.15s, border-color 0.15s, background 0.15s;
+}
+
+.layer-delete-btn:hover {
+  color: var(--danger);
+  border-color: var(--danger);
+  background: rgba(255, 107, 122, 0.12);
+}
+
+.layer-list-item .layer-row-btn span {
   display: block;
   color: var(--muted);
   font-size: 0.72rem;

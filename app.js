@@ -49,7 +49,7 @@ function defaultLayer(text = '{{tieu_de}}', opts = {}) {
     lineHeight: 1.25,
     stroke: { w: 3, color: '#000000' },
     shadow: { x: 0, y: 4, blur: 12, color: '#000000' },
-    bg: { color: '', padding: 16, radius: 12 },
+    bg: { color: '', padding: 16, radius: 12, border: { w: 0, color: '#ffffff' } },
   };
 }
 
@@ -68,6 +68,62 @@ function resolvePlaceholders(text, row) {
     if (row && key in row) return String(row[key] ?? '');
     return `{{${key}}}`;
   });
+}
+
+function rgbToHex(r, g, b) {
+  return (
+    '#' +
+    [r, g, b]
+      .map((x) => {
+        const h = Math.max(0, Math.min(255, x)).toString(16);
+        return h.length === 1 ? `0${h}` : h;
+      })
+      .join('')
+  );
+}
+
+function parseBgColor(input) {
+  const s = String(input || '').trim();
+  if (!s) return { hex: '#000000', alpha: 0 };
+  const rgba = s.match(/^rgba?\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)(?:\s*,\s*([\d.]+))?\s*\)$/i);
+  if (rgba) {
+    const r = Number(rgba[1]);
+    const g = Number(rgba[2]);
+    const b = Number(rgba[3]);
+    const a = rgba[4] !== undefined ? Number(rgba[4]) : 1;
+    return { hex: rgbToHex(r, g, b), alpha: Math.min(1, Math.max(0, a)) };
+  }
+  if (/^#[0-9a-f]{8}$/i.test(s)) {
+    const a = parseInt(s.slice(7, 9), 16) / 255;
+    return { hex: s.slice(0, 7).toLowerCase(), alpha: a };
+  }
+  if (/^#[0-9a-f]{6}$/i.test(s)) {
+    return { hex: s.toLowerCase(), alpha: 1 };
+  }
+  const ctx = document.createElement('canvas').getContext('2d');
+  try {
+    ctx.fillStyle = s;
+    if (ctx.fillStyle.startsWith('#')) {
+      return { hex: ctx.fillStyle, alpha: 1 };
+    }
+  } catch {
+    /* bỏ qua */
+  }
+  return { hex: '#000000', alpha: 0.5 };
+}
+
+function composeBgColor(hex, alphaPercent) {
+  const a = Number(alphaPercent) / 100;
+  if (!Number.isFinite(a) || a <= 0) return '';
+  const hex6 = String(hex || '#000000').slice(0, 7);
+  if (a >= 0.999) return hex6;
+  const m = hex6.match(/^#([0-9a-f]{6})$/i);
+  if (!m) return '';
+  const n = parseInt(m[1], 16);
+  const r = (n >> 16) & 255;
+  const g = (n >> 8) & 255;
+  const b = n & 255;
+  return `rgba(${r},${g},${b},${Math.round(a * 100) / 100})`;
 }
 
 function parseColor(input, fallback = 'transparent') {
@@ -154,22 +210,32 @@ function drawLayer(ctx, layer, row, y) {
 
   const lines = wrapLines(ctx, text, width);
   const { height: blockH, lineStep } = measureBlock(ctx, lines, fontSize, lineHeight);
-  const pad = layer.bg?.padding ?? 0;
+  const pad = Math.max(0, layer.bg?.padding ?? 0);
   const bgColor = parseColor(layer.bg?.color, 'transparent');
+  const hasFill = Boolean(String(layer.bg?.color || '').trim()) && bgColor !== 'transparent';
   const radius = layer.bg?.radius ?? 0;
-  const hasBg = bgColor !== 'transparent' && pad >= 0;
+  const borderW = Math.max(0, Number(layer.bg?.border?.w) || 0);
+  const borderColor = parseColor(layer.bg?.border?.color, '#ffffff');
+  const showFrame = hasFill || borderW > 0;
 
   const boxX = Number(layer.x) || 0;
 
-  if (hasBg) {
+  if (showFrame) {
     const bx = boxX - pad;
     const by = y - pad;
     const bw = width + pad * 2;
     const bh = blockH + pad * 2;
     ctx.save();
-    ctx.fillStyle = bgColor;
     roundRectPath(ctx, bx, by, bw, bh, radius);
-    ctx.fill();
+    if (hasFill) {
+      ctx.fillStyle = bgColor;
+      ctx.fill();
+    }
+    if (borderW > 0) {
+      ctx.lineWidth = borderW;
+      ctx.strokeStyle = borderColor;
+      ctx.stroke();
+    }
     ctx.restore();
   }
 
@@ -212,13 +278,13 @@ function drawLayer(ctx, layer, row, y) {
 
   ctx.restore();
 
-  const topPad = hasBg ? pad : 0;
-  const bottomPad = hasBg ? pad : 0;
+  const topPad = showFrame ? pad : 0;
+  const bottomPad = showFrame ? pad : 0;
 
   return {
-    boxX: hasBg ? boxX - pad : boxX,
+    boxX: showFrame ? boxX - pad : boxX,
     boxY: y - topPad,
-    width: hasBg ? width + pad * 2 : width,
+    width: showFrame ? width + pad * 2 : width,
     height: blockH + topPad + bottomPad,
     contentHeight: blockH + bottomPad,
   };
@@ -282,7 +348,11 @@ function normalizeTemplateFromJson(obj) {
         id: l.id || crypto.randomUUID(),
         stroke: { ...base.stroke, ...(l.stroke || {}) },
         shadow: { ...base.shadow, ...(l.shadow || {}) },
-        bg: { ...base.bg, ...(l.bg || {}) },
+        bg: {
+        ...base.bg,
+        ...(l.bg || {}),
+        border: { ...base.bg.border, ...(l.bg && l.bg.border ? l.bg.border : {}) },
+      },
       };
       if (merged.marginTop === undefined || merged.marginTop === null || merged.marginTop === '') {
         merged.marginTop = i === 0 ? Number(l.y ?? base.marginTop) : 32;
@@ -369,9 +439,13 @@ function syncTemplateFromForm() {
   layer.shadow.y = Number($('layer-shadow-y').value) || 0;
   layer.shadow.blur = Number($('layer-shadow-blur').value) || 0;
   layer.shadow.color = $('layer-shadow-color').value;
-  layer.bg.color = $('layer-bg-color').value;
+  if (!layer.bg.border) layer.bg.border = { w: 0, color: '#ffffff' };
+  layer.bg.color = composeBgColor($('layer-bg-color-picker').value, $('layer-bg-opacity').value);
   layer.bg.padding = Number($('layer-bg-padding').value) || 0;
   layer.bg.radius = Number($('layer-bg-radius').value) || 0;
+  layer.bg.border.w = Number($('layer-bg-border-w').value) || 0;
+  layer.bg.border.color = $('layer-bg-border-color').value;
+  $('layer-bg-opacity-val').textContent = `${$('layer-bg-opacity').value}%`;
 
   state.currentTemplate.name = $('template-name').value || 'Mẫu mới';
 }
@@ -396,9 +470,15 @@ function fillLayerForm(layer) {
   $('layer-shadow-y').value = layer.shadow.y;
   $('layer-shadow-blur').value = layer.shadow.blur;
   $('layer-shadow-color').value = layer.shadow.color;
-  $('layer-bg-color').value = layer.bg.color;
+  const bgUi = parseBgColor(layer.bg.color);
+  $('layer-bg-color-picker').value = bgUi.hex;
+  $('layer-bg-opacity').value = Math.round(bgUi.alpha * 100);
+  $('layer-bg-opacity-val').textContent = `${Math.round(bgUi.alpha * 100)}%`;
   $('layer-bg-padding').value = layer.bg.padding;
   $('layer-bg-radius').value = layer.bg.radius;
+  if (!layer.bg.border) layer.bg.border = { w: 0, color: '#ffffff' };
+  $('layer-bg-border-w').value = layer.bg.border.w ?? 0;
+  $('layer-bg-border-color').value = layer.bg.border.color || '#ffffff';
 }
 
 function deleteLayerById(id) {
@@ -433,7 +513,11 @@ function cloneCurrentTemplate() {
     id: crypto.randomUUID(),
     stroke: { ...defaultLayer().stroke, ...(l.stroke || {}) },
     shadow: { ...defaultLayer().shadow, ...(l.shadow || {}) },
-    bg: { ...defaultLayer().bg, ...(l.bg || {}) },
+    bg: {
+      ...defaultLayer().bg,
+      ...(l.bg || {}),
+      border: { ...defaultLayer().bg.border, ...(l.bg && l.bg.border ? l.bg.border : {}) },
+    },
   }));
   if (!layers.length) {
     layers.push(defaultLayer('{{tieu_de}}', { isFirst: true }));
@@ -453,12 +537,25 @@ function cloneCurrentTemplate() {
   redrawEditor();
 }
 
+function setGlobalLoading(loading, message = 'Đang tải…') {
+  const el = $('global-loading');
+  const text = $('global-loading-text');
+  if (!el) return;
+  text.textContent = message;
+  el.hidden = !loading;
+  document.body.classList.toggle('global-loading-open', loading);
+  const ping = $('btn-ping');
+  const reload = $('btn-reload');
+  if (ping) ping.disabled = loading;
+  if (reload) reload.disabled = loading;
+}
+
 function setSaveTemplateLoading(loading) {
   const btn = $('btn-save-template');
   const label = $('save-template-label');
   btn.disabled = loading;
   btn.classList.toggle('is-loading', loading);
-  btn.setAttribute('area-busy', loading ? 'true':'false');
+  btn.setAttribute('aria-busy', loading ? 'true' : 'false');
   label.textContent = loading ? 'Đang lưu…' : 'Lưu mẫu lên Sheets';
   $('btn-clone-template').disabled = loading;
   $('btn-delete-template').disabled = loading;
@@ -842,18 +939,27 @@ function switchTab(name) {
 
 async function loadScriptSource() {
   const pre = $('script-source');
-  try {
-    const res = await fetch('./apps-script/Code.gs');
-    if (res.ok) {
-      pre.textContent = await res.text();
-      return;
+  const embedded = typeof window.APPS_SCRIPT_SOURCE === 'string' ? window.APPS_SCRIPT_SOURCE : '';
+
+  if (location.protocol === 'http:' || location.protocol === 'https:') {
+    try {
+      const res = await fetch('./apps-script/Code.gs');
+      if (res.ok) {
+        pre.textContent = await res.text();
+        return;
+      }
+    } catch {
+      /* bỏ qua, dùng bản nhúng */
     }
-  } catch {
-    /* file:// hoặc chưa chạy qua HTTP server */
   }
+
+  if (embedded) {
+    pre.textContent = embedded;
+    return;
+  }
+
   pre.textContent =
-    '(Chạy app qua HTTP server để tự động tải mã — ví dụ: npx serve .)\n\n' +
-    'Hoặc mở thủ công file apps-script/Code.gs trong thư mục dự án.';
+    'Không tải được mã Apps Script. Thêm file apps-script-source.js cạnh app.js (hoặc mở qua GitHub Pages / HTTP server).';
 }
 
 function bindUi() {
@@ -868,18 +974,25 @@ function bindUi() {
     state.apiUrl = $('api-url').value.trim();
     localStorage.setItem(STORAGE_URL, state.apiUrl);
     const st = $('connect-status');
+    setGlobalLoading(true, 'Đang kiểm tra kết nối…');
     try {
       const data = await apiGet('ping');
       setStatus(st, data.message || 'Kết nối thành công. Đang tải dữ liệu…', 'ok');
+      setGlobalLoading(true, 'Đang tải dữ liệu từ Google Sheets…');
       await syncFromGoogleSheets(st);
     } catch (e) {
       setStatus(st, e.message, 'err');
+    } finally {
+      setGlobalLoading(false);
     }
   });
 
   $('btn-reload').addEventListener('click', async () => {
     const st = $('connect-status');
+    setGlobalLoading(true, 'Đang tải lại dữ liệu…');
     try {
+      state.apiUrl = $('api-url').value.trim();
+      localStorage.setItem(STORAGE_URL, state.apiUrl);
       if (!state.apiUrl && !state.demoMode) throw new Error('Nhập URL hoặc dùng demo.');
       if (state.apiUrl) await syncFromGoogleSheets(st);
       else {
@@ -890,6 +1003,8 @@ function bindUi() {
       }
     } catch (e) {
       setStatus(st, e.message, 'err');
+    } finally {
+      setGlobalLoading(false);
     }
   });
 
@@ -1053,9 +1168,12 @@ function bindUi() {
     'layer-shadow-y',
     'layer-shadow-blur',
     'layer-shadow-color',
-    'layer-bg-color',
+    'layer-bg-color-picker',
+    'layer-bg-opacity',
     'layer-bg-padding',
     'layer-bg-radius',
+    'layer-bg-border-w',
+    'layer-bg-border-color',
   ];
   formIds.forEach((fid) => {
     $(fid).addEventListener('input', () => {

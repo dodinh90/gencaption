@@ -24,6 +24,7 @@ const state = {
   dataRows: [],
   currentTemplate: defaultTemplate(),
   selectedLayerId: null,
+  excludedExportKeys: new Set(),
 };
 
 function defaultTemplate() {
@@ -390,7 +391,32 @@ async function apiPost(body) {
   return data;
 }
 
+function rowExportKey(row, index) {
+  const r = row._row;
+  if (r !== undefined && r !== null && String(r).trim() !== '') return `r${r}`;
+  return `i${index}`;
+}
+
+function clearExportExclusions() {
+  state.excludedExportKeys = new Set();
+}
+
+function getRowsForExport() {
+  return state.dataRows
+    .map((row, index) => ({ row, index, key: rowExportKey(row, index) }))
+    .filter((item) => !state.excludedExportKeys.has(item.key));
+}
+
+function excludeExportRow(key) {
+  state.excludedExportKeys.add(key);
+  buildPreviewGrid();
+}
+
+const PREVIEW_DELETE_ICON =
+  '<svg width="14" height="14" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M19 6.41 17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"/></svg>';
+
 function loadDemoData() {
+  clearExportExclusions();
   state.demoMode = true;
   state.dataColumns = ['tieu_de', 'noi_dung'];
   state.dataRows = [
@@ -414,6 +440,7 @@ async function refreshAllFromApi() {
   state.templates = tRes.templates || [];
   state.dataColumns = dRes.columns || [];
   state.dataRows = dRes.rows || [];
+  clearExportExclusions();
 }
 
 function selectedLayer() {
@@ -823,18 +850,33 @@ async function buildPreviewGrid() {
   const template = state.currentTemplate;
   const rows = state.dataRows;
   const showSafe = $('preview-safe-zone').checked;
+  const toExport = getRowsForExport();
+  const excluded = state.excludedExportKeys.size;
 
-  $('preview-summary').textContent =
-    rows.length > 0
-      ? `${rows.length} dòng dữ liệu · mẫu "${template.name}"`
-      : 'Chưa có dữ liệu trong sheet Data (hoặc bấm Dùng dữ liệu demo).';
+  if (!rows.length) {
+    $('preview-summary').textContent =
+      'Chưa có dữ liệu trong sheet Data (hoặc bấm Dùng dữ liệu demo).';
+    $('btn-export-zip').disabled = true;
+    return;
+  }
 
-  if (!rows.length) return;
+  let summary = `${toExport.length} / ${rows.length} ảnh sẽ xuất · mẫu "${template.name}"`;
+  if (excluded > 0) summary += ` · đã loại ${excluded}`;
+  $('preview-summary').textContent = summary;
+  $('btn-export-zip').disabled = toExport.length === 0;
+
+  if (!toExport.length) {
+    const p = document.createElement('p');
+    p.className = 'hint preview-empty';
+    p.textContent = 'Tất cả ảnh đã bị loại. Tải lại dữ liệu để khôi phục danh sách.';
+    grid.appendChild(p);
+    return;
+  }
 
   await ensureFonts(template);
 
-  for (let i = 0; i < rows.length; i++) {
-    const row = rows[i];
+  for (let n = 0; n < toExport.length; n++) {
+    const { row, index, key } = toExport[n];
     const c = document.createElement('canvas');
     c.width = W;
     c.height = H;
@@ -847,19 +889,27 @@ async function buildPreviewGrid() {
     thumb.className = 'thumb-wrap';
     const img = document.createElement('img');
     img.src = url;
-    img.alt = `Xem trước ${i + 1}`;
+    img.alt = `Xem trước ${n + 1}`;
     thumb.appendChild(img);
     if (showSafe) {
       const sz = document.createElement('div');
       sz.className = 'safe-zone-overlay';
       thumb.appendChild(sz);
     }
+    const delBtn = document.createElement('button');
+    delBtn.type = 'button';
+    delBtn.className = 'preview-delete-btn';
+    delBtn.title = 'Loại khỏi danh sách xuất';
+    delBtn.setAttribute('aria-label', `Loại ảnh ${n + 1} khỏi xuất`);
+    delBtn.innerHTML = PREVIEW_DELETE_ICON;
+    delBtn.addEventListener('click', () => excludeExportRow(key));
+    thumb.appendChild(delBtn);
     const cap = document.createElement('figcaption');
     const label =
       row.tieu_de ||
       row[state.dataColumns.find((c) => c !== '_row')] ||
-      `Dòng ${row._row || i + 1}`;
-    cap.textContent = `#${String(i + 1).padStart(3, '0')} · ${label}`;
+      `Dòng ${row._row ?? index + 1}`;
+    cap.textContent = `#${String(n + 1).padStart(3, '0')} · ${label}`;
     fig.appendChild(thumb);
     fig.appendChild(cap);
     grid.appendChild(fig);
@@ -867,8 +917,13 @@ async function buildPreviewGrid() {
 }
 
 async function exportZip() {
+  const items = getRowsForExport();
   if (!state.dataRows.length) {
     alert('Không có dữ liệu để xuất. Tải sheet Data hoặc dùng demo.');
+    return;
+  }
+  if (!items.length) {
+    alert('Không còn ảnh nào để xuất. Tải lại dữ liệu hoặc bỏ loại trừ.');
     return;
   }
   if (typeof JSZip === 'undefined') {
@@ -891,9 +946,9 @@ async function exportZip() {
   off.width = W;
   off.height = H;
 
-  const total = state.dataRows.length;
+  const total = items.length;
   for (let i = 0; i < total; i++) {
-    const row = state.dataRows[i];
+    const row = items[i].row;
     await renderToCanvas(off, template, row);
     const blob = await new Promise((resolve) => off.toBlob(resolve, 'image/png'));
     const label = row.tieu_de || row[state.dataColumns[0]] || `row_${i + 1}`;

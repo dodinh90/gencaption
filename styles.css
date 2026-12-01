@@ -248,7 +248,7 @@ input[type='color'] {
 }
 
 .btn-spinner {
-  display: inline-block;
+  display: none;
   width: 1em;
   height: 1em;
   margin-right: 0.45em;

@@ -455,11 +455,10 @@ function cloneCurrentTemplate() {
 
 function setSaveTemplateLoading(loading) {
   const btn = $('btn-save-template');
-  const spinner = $('save-template-spinner');
   const label = $('save-template-label');
   btn.disabled = loading;
   btn.classList.toggle('is-loading', loading);
-  spinner.hidden = !loading;
+  btn.setAttribute('area-busy', loading ? 'true':'false');
   label.textContent = loading ? 'Đang lưu…' : 'Lưu mẫu lên Sheets';
   $('btn-clone-template').disabled = loading;
   $('btn-delete-template').disabled = loading;

@@ -148,6 +148,162 @@ function slugify(str) {
   );
 }
 
+function hasRichMarkup(text) {
+  return /\[#([0-9a-fA-F]{3,8})\]/.test(String(text ?? ''));
+}
+
+function normalizeHexColor(raw) {
+  const h = String(raw || '').replace(/^#/, '').toLowerCase();
+  if (h.length === 3) return `#${h
+    .split('')
+    .map((c) => c + c)
+    .join('')}`;
+  if (h.length === 6 || h.length === 8) return `#${h}`;
+  return `#${h.slice(0, 6)}`;
+}
+
+function parseRichSegments(input, defaultColor) {
+  const s = String(input ?? '');
+  const segments = [];
+  let pos = 0;
+  let color = defaultColor;
+
+  while (pos < s.length) {
+  const rest = s.slice(pos);
+    const open = rest.match(/^\[#([0-9a-fA-F]{3,8})\]/);
+    if (open) {
+      color = normalizeHexColor(open[1]);
+      pos += open[0].length;
+      continue;
+    }
+    const close = rest.match(/^\[\/#?\]/);
+    if (close) {
+      color = defaultColor;
+      pos += close[0].length;
+      continue;
+    }
+    let nextSpecial = s.length;
+    const bracket = s.indexOf('[', pos);
+    if (bracket >= pos) nextSpecial = bracket;
+    const chunk = s.slice(pos, nextSpecial);
+    if (chunk) segments.push({ text: chunk, color });
+    pos = nextSpecial === s.length ? s.length : bracket;
+  }
+
+  return mergeAdjacentRichSegments(segments);
+}
+
+function mergeAdjacentRichSegments(segments) {
+  const out = [];
+  for (const seg of segments) {
+    if (!seg.text) continue;
+    const last = out[out.length - 1];
+    if (last && last.color === seg.color) last.text += seg.text;
+    else out.push({ text: seg.text, color: seg.color });
+  }
+  return out;
+}
+
+function richTokensFromSegments(segments) {
+  const tokens = [];
+  for (const seg of segments) {
+    const parts = seg.text.split(/(\s+)/);
+    for (const p of parts) {
+      if (!p) continue;
+      tokens.push({
+        text: p,
+        color: seg.color,
+        isSpace: /^\s+$/.test(p),
+      });
+    }
+  }
+  return tokens;
+}
+
+function measureRichRuns(ctx, runs) {
+  return runs.reduce((w, r) => w + ctx.measureText(r.text).width, 0);
+}
+
+function mergeTokenRuns(tokens) {
+  const out = [];
+  for (const t of tokens) {
+    if (!t.text) continue;
+    const last = out[out.length - 1];
+    if (last && last.color === t.color) last.text += t.text;
+    else out.push({ text: t.text, color: t.color });
+  }
+  return out;
+}
+
+function breakOversizedToken(ctx, token, maxWidth) {
+  const lines = [];
+  let chunk = '';
+  for (const ch of token.text) {
+    const trial = chunk + ch;
+    if (ctx.measureText(trial).width <= maxWidth || chunk === '') chunk = trial;
+    else {
+      lines.push(mergeTokenRuns([{ text: chunk, color: token.color }]));
+      chunk = ch;
+    }
+  }
+  return { lines, remainder: chunk ? mergeTokenRuns([{ text: chunk, color: token.color }]) : null };
+}
+
+function wrapRichTokens(ctx, tokens, maxWidth) {
+  const lines = [];
+  let current = [];
+
+  const pushLine = () => {
+    if (!current.length) return;
+    while (current[0]?.isSpace) current.shift();
+    if (current.length) lines.push(mergeTokenRuns(current));
+    current = [];
+  };
+
+  for (const token of tokens) {
+    if (token.isSpace && current.length === 0) continue;
+
+    const trial = [...current, token];
+    const w = measureRichRuns(ctx, mergeTokenRuns(trial));
+
+    if (w <= maxWidth) {
+      current = trial;
+      continue;
+    }
+
+    if (current.length) {
+      pushLine();
+    }
+
+    if (!token.isSpace && ctx.measureText(token.text).width > maxWidth) {
+      const { lines: broken, remainder } = breakOversizedToken(ctx, token, maxWidth);
+      lines.push(...broken);
+      if (remainder) current = remainder.map((r) => ({ ...r, isSpace: false }));
+    } else {
+      current = [token];
+    }
+  }
+  pushLine();
+  return lines;
+}
+
+function buildRichLines(ctx, text, maxWidth, defaultColor) {
+  const paragraphs = String(text).split('\n');
+  const allLines = [];
+
+  for (const para of paragraphs) {
+    if (para === '') {
+      allLines.push([]);
+      continue;
+    }
+    const segments = parseRichSegments(para, defaultColor);
+    const tokens = richTokensFromSegments(segments);
+    allLines.push(...wrapRichTokens(ctx, tokens, maxWidth));
+  }
+
+  return allLines;
+}
+
 function wrapLines(ctx, text, maxWidth) {
   const paragraphs = String(text).split('\n');
   const lines = [];
@@ -169,6 +325,47 @@ function wrapLines(ctx, text, maxWidth) {
     lines.push(line);
   }
   return lines;
+}
+
+function drawPlainLine(ctx, line, lx, ly, fillColor, strokeW, strokeColor, shadow) {
+  ctx.fillStyle = fillColor;
+  if (strokeW > 0) {
+    ctx.shadowColor = 'transparent';
+    ctx.shadowBlur = 0;
+    ctx.lineWidth = strokeW;
+    ctx.strokeStyle = strokeColor;
+    ctx.lineJoin = 'round';
+    ctx.miterLimit = 2;
+    ctx.strokeText(line, lx, ly);
+    ctx.shadowOffsetX = shadow.x || 0;
+    ctx.shadowOffsetY = shadow.y || 0;
+    ctx.shadowBlur = shadow.blur || 0;
+    ctx.shadowColor = shadow.color || 'rgba(0,0,0,0.5)';
+  }
+  ctx.fillText(line, lx, ly);
+}
+
+function drawRichRunsLine(ctx, runs, lx, ly, strokeW, strokeColor, shadow) {
+  let x = lx;
+  for (const run of runs) {
+    if (!run.text) continue;
+    ctx.fillStyle = run.color;
+    if (strokeW > 0) {
+      ctx.shadowColor = 'transparent';
+      ctx.shadowBlur = 0;
+      ctx.lineWidth = strokeW;
+      ctx.strokeStyle = strokeColor;
+      ctx.lineJoin = 'round';
+      ctx.miterLimit = 2;
+      ctx.strokeText(run.text, x, ly);
+      ctx.shadowOffsetX = shadow.x || 0;
+      ctx.shadowOffsetY = shadow.y || 0;
+      ctx.shadowBlur = shadow.blur || 0;
+      ctx.shadowColor = shadow.color || 'rgba(0,0,0,0.5)';
+    }
+    ctx.fillText(run.text, x, ly);
+    x += ctx.measureText(run.text).width;
+  }
 }
 
 function measureBlock(ctx, lines, fontSize, lineHeight) {
@@ -209,8 +406,13 @@ function drawLayer(ctx, layer, row, y) {
   ctx.font = `${fontSize}px "${fontFamily}", sans-serif`;
   ctx.textBaseline = 'top';
 
-  const lines = wrapLines(ctx, text, width);
-  const { height: blockH, lineStep } = measureBlock(ctx, lines, fontSize, lineHeight);
+  const defaultColor = layer.color || '#ffffff';
+  const useRich = hasRichMarkup(text);
+  const richLines = useRich ? buildRichLines(ctx, text, width, defaultColor) : null;
+  const plainLines = useRich ? null : wrapLines(ctx, text, width);
+  const lineCount = useRich ? richLines.length : plainLines.length;
+  const lineStep = fontSize * lineHeight;
+  const blockH = lineCount * lineStep;
   const pad = Math.max(0, layer.bg?.padding ?? 0);
   const bgColor = parseColor(layer.bg?.color, 'transparent');
   const hasFill = Boolean(String(layer.bg?.color || '').trim()) && bgColor !== 'transparent';
@@ -252,30 +454,25 @@ function drawLayer(ctx, layer, row, y) {
   const strokeW = layer.stroke?.w || 0;
   const strokeColor = layer.stroke?.color || '#000';
 
-  lines.forEach((line, i) => {
-    const ly = y + i * lineStep;
-    let lx = boxX;
-    const tw = ctx.measureText(line).width;
-    if (align === 'center') lx = boxX + (width - tw) / 2;
-    if (align === 'right') lx = boxX + width - tw;
-
-    ctx.fillStyle = layer.color || '#fff';
-
-    if (strokeW > 0) {
-      ctx.shadowColor = 'transparent';
-      ctx.shadowBlur = 0;
-      ctx.lineWidth = strokeW;
-      ctx.strokeStyle = strokeColor;
-      ctx.lineJoin = 'round';
-      ctx.miterLimit = 2;
-      ctx.strokeText(line, lx, ly);
-      ctx.shadowOffsetX = shadow.x || 0;
-      ctx.shadowOffsetY = shadow.y || 0;
-      ctx.shadowBlur = shadow.blur || 0;
-      ctx.shadowColor = shadow.color || 'rgba(0,0,0,0.5)';
-    }
-    ctx.fillText(line, lx, ly);
-  });
+  if (useRich) {
+    richLines.forEach((runs, i) => {
+      const ly = y + i * lineStep;
+      const tw = measureRichRuns(ctx, runs);
+      let lx = boxX;
+      if (align === 'center') lx = boxX + (width - tw) / 2;
+      if (align === 'right') lx = boxX + width - tw;
+      if (runs.length) drawRichRunsLine(ctx, runs, lx, ly, strokeW, strokeColor, shadow);
+    });
+  } else {
+    plainLines.forEach((line, i) => {
+      const ly = y + i * lineStep;
+      let lx = boxX;
+      const tw = ctx.measureText(line).width;
+      if (align === 'center') lx = boxX + (width - tw) / 2;
+      if (align === 'right') lx = boxX + width - tw;
+      drawPlainLine(ctx, line, lx, ly, defaultColor, strokeW, strokeColor, shadow);
+    });
+  }
 
   ctx.restore();
 
@@ -317,7 +514,8 @@ function getSampleRow() {
   }
   if (!state.dataRows.length) {
     row.tieu_de = 'Tiêu đề mẫu tiếng Việt';
-    row.noi_dung = 'Nội dung demo cho xem trước mẫu thiết kế.';
+    row.noi_dung =
+      '[#E53935]Ví dụ rich text:[/] phần sau dùng màu chữ mặc định của lớp.';
   } else {
     Object.assign(row, state.dataRows[0]);
   }
@@ -420,7 +618,12 @@ function loadDemoData() {
   state.demoMode = true;
   state.dataColumns = ['tieu_de', 'noi_dung'];
   state.dataRows = [
-    { _row: 2, tieu_de: 'Bí quyết viral TikTok', noi_dung: 'Làm video ngắn chỉ trong 5 phút mỗi ngày.' },
+    {
+      _row: 2,
+      tieu_de: 'Bí quyết viral TikTok',
+      noi_dung:
+        '[#E53935]MÙNG 1 THÁNG CHẠP:[/] Làm video ngắn chỉ trong 5 phút mỗi ngày.',
+    },
     { _row: 3, tieu_de: 'Ảnh chữ trong suốt', noi_dung: 'Xuất hàng loạt PNG 1080×1920 cho Reels.' },
     { _row: 4, tieu_de: 'GenCaption + Sheets', noi_dung: 'Đồng bộ mẫu và dữ liệu qua Apps Script.' },
   ];

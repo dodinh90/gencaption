@@ -539,6 +539,18 @@ input[type='color'] {
   color: var(--ok);
 }
 
+.rich-hint {
+  margin: 0.25rem 0 0;
+  font-size: 0.75rem;
+}
+
+.rich-hint code {
+  background: var(--surface2);
+  padding: 0.1rem 0.35rem;
+  border-radius: 4px;
+  font-size: 0.72rem;
+}
+
 .grid-2 {
   display: grid;
   grid-template-columns: 1fr 1fr;
